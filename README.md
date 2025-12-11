@@ -5,6 +5,7 @@ A comprehensive Streamlit-based personal finance management application that hel
 ![Python](https://img.shields.io/badge/python-3.11+-blue.svg)
 ![Streamlit](https://img.shields.io/badge/streamlit-latest-red.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
+![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
 
 ## 📋 Table of Contents
 
@@ -15,6 +16,7 @@ A comprehensive Streamlit-based personal finance management application that hel
 - [Project Structure](#-project-structure)
 - [Requirements](#-requirements)
 - [Troubleshooting](#-troubleshooting)
+- [Version History](#-version-history)
 - [Contributing](#-contributing)
 
 ## ✨ Features
@@ -361,6 +363,25 @@ LOCALIZATION = {
     }
 }
 ```
+
+## 📜 Version History
+
+### Version 1.0.0 (Current)
+- ✅ Initial stable release
+- ✅ Multi-format file support (CSV, XLSX, PDF)
+- ✅ OCR processing with Tesseract
+- ✅ Interactive dashboard with charts
+- ✅ Transaction categorization
+- ✅ Bilingual support (English/Arabic)
+- ✅ Data export functionality
+- ✅ SQLite database integration
+
+### Upcoming Features (v1.1.0)
+- 🔄 Enhanced OCR pattern matching
+- 🔄 Advanced filtering and search
+- 🔄 Monthly trends visualization
+- 🔄 Improved chart styling
+- 🔄 Better transaction table formatting
 
 ## 🤝 Contributing
 
