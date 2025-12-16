@@ -239,54 +239,6 @@ def process_files(uploaded_files: List, file_settings: Dict):
 with st.sidebar:
     st.title("📊 Personal Finance Studio")
     
-    # Testing mode indicator
-    if os.getenv("TESTING_MODE", "true").lower() == "true":
-        st.warning("🧪 **Testing Mode Active**\nDatabase clears on refresh")
-    
-    # Service status - REQUIRED services for the main stack
-    with st.expander("🔧 Service Status", expanded=True):
-        col1, col2 = st.columns(2)
-        
-        # Azure DI Status
-        with col1:
-            if doc_intel:
-                st.success("✅ Azure Document Intelligence - READY")
-            else:
-                st.error("❌ Azure Document Intelligence - NOT CONFIGURED")
-                st.caption("Required for PDF processing")
-        
-        # ChatGPT Status
-        with col2:
-            if normalizer.is_ai_enabled:
-                st.success("✅ ChatGPT (OpenAI) - READY")
-            else:
-                st.error("❌ ChatGPT (OpenAI) - NOT CONFIGURED")
-                st.caption("Required for intelligent normalization")
-        
-        # Show configuration requirements if missing
-        if not doc_intel or not normalizer.is_ai_enabled:
-            st.warning("⚠️ **Both services are required for PDF processing**")
-            
-            if not doc_intel:
-                st.info("""
-                **To configure Azure Document Intelligence:**
-                1. Create an Azure account
-                2. Create a Document Intelligence resource
-                3. Add to .env file:
-                   - `AZURE_DI_ENDPOINT=<your-endpoint>`
-                   - `AZURE_DI_API_KEY=<your-key>`
-                """)
-            
-            if not normalizer.is_ai_enabled:
-                st.info("""
-                **To configure ChatGPT:**
-                1. Get an OpenAI API key
-                2. Add to .env file:
-                   - `OPENAI_API_KEY=<your-key>`
-                """)
-        else:
-            st.success("🚀 **All services ready! You can process PDF bank statements.**")
-    
     st.markdown("---")
     
     # File upload section
@@ -790,21 +742,3 @@ if __name__ == "__main__":
     if missing:
         st.warning(f"Missing environment variables: {', '.join(missing)}. Some features may be limited.")
     
-    # Show app info
-    with st.expander("ℹ️ About Personal Finance Studio"):
-        st.markdown("""
-        **Personal Finance Studio** is a bank-agnostic financial analysis tool that:
-        
-        - 📄 Processes any bank statement format (PDF, CSV, Excel, Images)
-        - 🤖 Uses Azure AI for intelligent document extraction
-        - 📊 Provides comprehensive financial analytics
-        - 💰 Tracks budgets and generates forecasts
-        - 🔒 Stores data locally in SQLite
-        
-        **Setup Instructions:**
-        1. Set Azure credentials in environment variables
-        2. Upload your bank statements
-        3. Configure statement types
-        4. Review and confirm extracted data
-        5. Explore dashboards and insights
-        """)
