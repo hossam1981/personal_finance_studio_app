@@ -6,13 +6,35 @@ import os
 import json
 import logging
 from typing import List, Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, date
+from decimal import Decimal
 import pandas as pd
 from pydantic import BaseModel, Field, validator
 from openai import OpenAI, AzureOpenAI
 import re
 
 logger = logging.getLogger(__name__)
+
+def to_primitive(x):
+    """Convert date, datetime, Decimal to JSON-serializable types."""
+    if isinstance(x, (date, datetime)):
+        return x.isoformat()  # e.g., "2025-12-03"
+    if isinstance(x, Decimal):
+        return float(x)  # Convert Decimal to float
+    return x
+
+def sanitize_txn(tx):
+    """Convert transaction (Pydantic model or dict) to primitive dict."""
+    if hasattr(tx, "model_dump"):
+        obj = tx.model_dump()
+    elif hasattr(tx, "dict"):
+        obj = tx.dict()
+    elif isinstance(tx, dict):
+        obj = tx
+    else:
+        obj = dict(tx)
+    
+    return {k: to_primitive(v) for k, v in obj.items()}
 
 class Transaction(BaseModel):
     """Strict schema for normalized transactions."""
@@ -163,7 +185,9 @@ class TransactionNormalizer:
         }}
         """
         
-        user_prompt = f"Normalize these transactions:\n{json.dumps(rows, indent=2)}"
+        # Sanitize rows before JSON serialization (convert dates/Decimals)
+        sanitized_rows = [sanitize_txn(row) for row in rows]
+        user_prompt = f"Normalize these transactions:\n{json.dumps(sanitized_rows, indent=2)}"
         
         response = self.client.chat.completions.create(
             model=self.model_name,
@@ -196,20 +220,44 @@ class TransactionNormalizer:
         """Rule-based normalization without AI."""
         transactions = []
         
+        logger.info(f"Rule-based normalization: Processing {len(rows)} rows")
+        if rows and len(rows) > 0:
+            logger.debug(f"Sample row keys: {list(rows[0].keys())}")
+        
         for row in rows:
             try:
-                # Parse date
-                date_str = self._parse_date(row.get('date', ''))
+                # Parse date - try multiple field names
+                date_str = None
+                date_fields = ['date', 'Date', 'DATE', 'transaction_date', 'trans_date', 
+                             'posting_date', 'posted_date']
+                for field in date_fields:
+                    if field in row and row[field]:
+                        date_str = self._parse_date(row[field])
+                        if date_str:
+                            break
+                
                 if not date_str:
+                    logger.debug(f"No date found in row with keys: {list(row.keys())}")
                     continue
                 
                 # Parse amount
                 amount = self._parse_amount(row, amount_column_type)
                 if amount is None:
+                    logger.debug(f"No amount found in row with keys: {list(row.keys())}")
                     continue
                 
-                # Get description
-                description = str(row.get('description', 'Transaction')).strip()
+                # Get description - try multiple field names
+                description = None
+                desc_fields = ['description', 'Description', 'DESC', 'merchant', 'Merchant', 
+                              'details', 'Details', 'memo', 'text']
+                for field in desc_fields:
+                    if field in row and row[field]:
+                        description = str(row[field]).strip()
+                        if description:
+                            break
+                
+                if not description:
+                    description = "Transaction"
                 
                 # Determine sign based on statement type
                 if statement_type.lower() == 'credit':
@@ -286,28 +334,47 @@ class TransactionNormalizer:
             credit = self._clean_amount(row.get('credit', 0))
             return credit - debit
         else:
-            # Single amount column
-            return self._clean_amount(row.get('amount'))
+            # Try common amount field names
+            amount_fields = ['amount', 'Amount', 'AMOUNT', 'value', 'Value', 
+                           'transaction_amount', 'trans_amount']
+            for field in amount_fields:
+                if field in row and row[field]:
+                    return self._clean_amount(row[field])
+            
+            # If no amount field found, log and return None
+            logger.debug(f"No amount field found in row: {list(row.keys())}")
+            return None
     
     def _clean_amount(self, value: Any) -> Optional[float]:
         """Clean and parse amount string."""
-        if value is None:
+        if value is None or value == '':
             return None
         
         # Convert to string and clean
         amount_str = str(value).strip()
         
-        # Remove currency symbols and commas
-        amount_str = re.sub(r'[$,]', '', amount_str)
+        # Remove currency symbols, spaces, and commas
+        amount_str = re.sub(r'[$£€¥₹\s,]', '', amount_str)
         
         # Handle parentheses as negative
         if amount_str.startswith('(') and amount_str.endswith(')'):
             amount_str = '-' + amount_str[1:-1]
         
+        # Handle CR/DR notation
+        if amount_str.upper().endswith('CR'):
+            amount_str = amount_str[:-2].strip()
+        elif amount_str.upper().endswith('DR'):
+            amount_str = '-' + amount_str[:-2].strip()
+        
+        # Handle negative sign at the end
+        if amount_str.endswith('-'):
+            amount_str = '-' + amount_str[:-1]
+        
         # Parse to float
         try:
             return float(amount_str)
-        except:
+        except (ValueError, TypeError):
+            logger.debug(f"Could not parse amount: {value}")
             return None
     
     def _is_transfer(self, description: str) -> bool:

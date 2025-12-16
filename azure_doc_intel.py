@@ -6,7 +6,7 @@ Supports prebuilt-bankStatement.us and prebuilt-layout models.
 import os
 import logging
 from typing import List, Dict, Any, Optional, Tuple
-from azure.ai.formrecognizer import DocumentAnalysisClient
+from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.core.credentials import AzureKeyCredential
 from azure.core.exceptions import HttpResponseError
 import pandas as pd
@@ -18,28 +18,33 @@ class AzureDocIntelClient:
     """Client for Azure Document Intelligence operations."""
     
     def __init__(self, endpoint: str = None, api_key: str = None):
-        """Initialize Azure DI client with credentials from env or params."""
+        """Initialize Azure DI client v4.0 with credentials from env or params."""
         self.endpoint = endpoint or os.getenv("AZURE_DI_ENDPOINT")
         self.api_key = api_key or os.getenv("AZURE_DI_API_KEY")
         
         if not self.endpoint or not self.api_key:
             raise ValueError("Azure DI endpoint and API key required. Set AZURE_DI_ENDPOINT and AZURE_DI_API_KEY.")
         
-        self.client = DocumentAnalysisClient(
+        # Use v4.0 DocumentIntelligenceClient
+        self.client = DocumentIntelligenceClient(
             endpoint=self.endpoint,
-            credential=AzureKeyCredential(self.api_key)
+            credential=AzureKeyCredential(self.api_key),
+            api_version="2024-11-30"  # v4.0 GA version for bank statement support
         )
     
     def analyze_bank_statement(self, document_bytes: bytes) -> Optional[Dict[str, Any]]:
         """
-        Analyze document using prebuilt-bankStatement.us model.
+        Analyze document using prebuilt-bankStatement.us model (v4.0).
         Returns extracted transactions and metadata or None if failed.
         """
         try:
-            logger.info("Attempting prebuilt-bankStatement.us extraction...")
+            logger.info("Attempting prebuilt-bankStatement.us extraction with v4.0...")
+            
+            # v4.0 API - send raw bytes with octet-stream content type
             poller = self.client.begin_analyze_document(
-                "prebuilt-bankStatement.us",
-                document_bytes
+                model_id="prebuilt-bankStatement.us",
+                body=document_bytes,  # Raw bytes, not JSON
+                content_type="application/octet-stream"
             )
             result = poller.result()
             
@@ -47,36 +52,167 @@ class AzureDocIntelClient:
             statement_period = None
             account_info = {}
             
+            # v4.0 structure: documents[].fields['Accounts'] → Accounts[i]['Transactions']
+            if not result.documents:
+                logger.warning("No documents found in bank statement result")
+                return None
+            
+            # Debug: log available attributes
+            if result.documents:
+                doc = result.documents[0]
+                logger.debug(f"Document attributes: {dir(doc)}")
+                if hasattr(doc, 'fields'):
+                    logger.debug(f"Fields keys: {list(doc.fields.keys()) if isinstance(doc.fields, dict) else 'Not a dict'}")
+            
             for document in result.documents:
-                # Extract statement period
-                if hasattr(document.fields, 'statement_period'):
-                    period = document.fields.statement_period
-                    if period and hasattr(period, 'value'):
-                        statement_period = {
-                            'start': period.value.get('start'),
-                            'end': period.value.get('end')
-                        }
+                fields = document.fields if hasattr(document, 'fields') else {}
+                if not isinstance(fields, dict):
+                    # Try to convert to dict if it's an object
+                    fields = {k: getattr(fields, k) for k in dir(fields) if not k.startswith('_')} if fields else {}
                 
-                # Extract account information
-                if hasattr(document.fields, 'account_number'):
-                    account_info['account_number'] = document.fields.account_number.value if document.fields.account_number else None
+                # Extract statement period if available
+                if 'StatementPeriodStartDate' in fields:
+                    start_field = fields['StatementPeriodStartDate']
+                    start = getattr(start_field, 'value_date', None) or getattr(start_field, 'value_string', None)
+                    end_field = fields.get('StatementPeriodEndDate')
+                    end = None
+                    if end_field:
+                        end = getattr(end_field, 'value_date', None) or getattr(end_field, 'value_string', None)
+                    statement_period = {'start': start, 'end': end}
                 
-                # Extract transactions
-                if hasattr(document.fields, 'transactions'):
-                    trans_list = document.fields.transactions.value if document.fields.transactions else []
-                    for trans in trans_list:
-                        transaction = {}
-                        if hasattr(trans, 'date'):
-                            transaction['date'] = trans.date.value if trans.date else None
-                        if hasattr(trans, 'description'):
-                            transaction['description'] = trans.description.value if trans.description else None
-                        if hasattr(trans, 'amount'):
-                            transaction['amount'] = trans.amount.value if trans.amount else None
-                        if hasattr(trans, 'type'):
-                            transaction['type'] = trans.type.value if trans.type else None
+                # v4.0: Accounts is an array field containing transactions
+                accounts_field = fields.get('Accounts')
+                if not accounts_field:
+                    logger.warning(f"No 'Accounts' field found. Available fields: {list(fields.keys())}")
+                    continue
+                
+                # Get the value array from Accounts field (try both snake_case and camelCase)
+                accounts_array = None
+                for attr_name in ['value_array', 'valueArray', 'value', 'items']:
+                    if hasattr(accounts_field, attr_name):
+                        accounts_array = getattr(accounts_field, attr_name)
+                        if accounts_array:
+                            break
+                
+                if not accounts_array:
+                    logger.warning(f"Accounts field has no array. Type: {type(accounts_field)}, Attributes: {dir(accounts_field)}")
+                    continue
+                
+                logger.info(f"Found {len(accounts_array)} account(s) in bank statement")
+                
+                # Process each account
+                for acc_idx, account in enumerate(accounts_array):
+                    # Get account object fields (try both snake_case and camelCase)
+                    acc_obj = None
+                    for attr_name in ['value_object', 'valueObject', 'value', 'fields']:
+                        if hasattr(account, attr_name):
+                            acc_obj = getattr(account, attr_name)
+                            if acc_obj:
+                                break
+                    
+                    if not acc_obj:
+                        logger.warning(f"Account {acc_idx} has no value object")
+                        continue
+                    
+                    # Convert to dict if it's an object
+                    if not isinstance(acc_obj, dict):
+                        if hasattr(acc_obj, 'get'):
+                            pass  # Already dict-like
+                        else:
+                            # Try to convert object to dict
+                            acc_obj = {k: getattr(acc_obj, k) for k in dir(acc_obj) if not k.startswith('_') and not callable(getattr(acc_obj, k))}
+                    
+                    # Extract account number
+                    acc_num_field = acc_obj.get('AccountNumber') if isinstance(acc_obj, dict) else None
+                    if acc_num_field:
+                        for attr_name in ['value_string', 'valueString', 'value']:
+                            if hasattr(acc_num_field, attr_name):
+                                account_num = getattr(acc_num_field, attr_name)
+                                if account_num:
+                                    account_info['account_number'] = str(account_num)
+                                    break
+                    
+                    # Extract transactions from this account
+                    trans_field = acc_obj.get('Transactions') if isinstance(acc_obj, dict) else None
+                    if not trans_field:
+                        logger.debug(f"No 'Transactions' field in account {acc_idx}")
+                        continue
+                    
+                    # Get transactions array (try both attribute styles)
+                    trans_array = None
+                    for attr_name in ['value_array', 'valueArray', 'value', 'items']:
+                        if hasattr(trans_field, attr_name):
+                            trans_array = getattr(trans_field, attr_name)
+                            if trans_array:
+                                break
+                    
+                    if not trans_array:
+                        logger.debug(f"Transactions array is empty for account {acc_idx}")
+                        continue
+                    
+                    logger.info(f"Found {len(trans_array)} transaction(s) in account {acc_idx}")
+                    
+                    # Process each transaction
+                    for tx_idx, trans in enumerate(trans_array):
+                        # Get transaction object (try both attribute styles)
+                        tx_obj = None
+                        for attr_name in ['value_object', 'valueObject', 'value', 'fields']:
+                            if hasattr(trans, attr_name):
+                                tx_obj = getattr(trans, attr_name)
+                                if tx_obj:
+                                    break
                         
+                        if not tx_obj:
+                            logger.debug(f"Transaction {tx_idx} has no value object")
+                            continue
+                        
+                        # Convert to dict if needed
+                        if not isinstance(tx_obj, dict):
+                            if hasattr(tx_obj, 'get'):
+                                pass  # Already dict-like
+                            else:
+                                tx_obj = {k: getattr(tx_obj, k) for k in dir(tx_obj) if not k.startswith('_') and not callable(getattr(tx_obj, k))}
+                        
+                        # Helper to extract field value (try both snake_case and camelCase)
+                        def get_field_value(field_name):
+                            if not isinstance(tx_obj, dict):
+                                return None
+                            field = tx_obj.get(field_name)
+                            if not field:
+                                return None
+                            
+                            # Try different value types (both styles)
+                            for attr_name in ['valueString', 'value_string', 'valueDate', 'value_date', 
+                                            'valueNumber', 'value_number', 'value']:
+                                if hasattr(field, attr_name):
+                                    val = getattr(field, attr_name)
+                                    if val is not None:
+                                        return val
+                            return None
+                        
+                        transaction = {
+                            'date': get_field_value('Date'),
+                            'description': get_field_value('Description'),
+                            'deposit_amount': get_field_value('DepositAmount'),
+                            'withdrawal_amount': get_field_value('WithdrawalAmount'),
+                            'check_number': get_field_value('CheckNumber'),
+                            'balance': get_field_value('Balance')
+                        }
+                        
+                        # Calculate net amount (positive for deposits, negative for withdrawals)
+                        deposit = transaction.get('deposit_amount') or 0
+                        withdrawal = transaction.get('withdrawal_amount') or 0
+                        if deposit or withdrawal:
+                            try:
+                                transaction['amount'] = float(deposit) - float(withdrawal)
+                            except (ValueError, TypeError):
+                                transaction['amount'] = None
+                        
+                        # Only add if we have meaningful data
                         if transaction.get('date') or transaction.get('description') or transaction.get('amount'):
                             transactions.append(transaction)
+                        else:
+                            logger.debug(f"Transaction {tx_idx} skipped - no meaningful data: {transaction}")
             
             logger.info(f"Extracted {len(transactions)} transactions from bank statement model")
             return {
@@ -96,14 +232,17 @@ class AzureDocIntelClient:
     
     def analyze_layout(self, document_bytes: bytes) -> Optional[Dict[str, Any]]:
         """
-        Analyze document using prebuilt-layout model as fallback.
+        Analyze document using prebuilt-layout model as fallback (v4.0).
         Returns tables, text, and structural information.
         """
         try:
-            logger.info("Using prebuilt-layout extraction as fallback...")
+            logger.info("Using prebuilt-layout extraction as fallback with v4.0...")
+            
+            # v4.0 API - send raw bytes with octet-stream content type
             poller = self.client.begin_analyze_document(
-                "prebuilt-layout",
-                document_bytes
+                model_id="prebuilt-layout",
+                body=document_bytes,  # Raw bytes, not JSON
+                content_type="application/octet-stream"
             )
             result = poller.result()
             

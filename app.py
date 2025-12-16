@@ -152,7 +152,15 @@ def process_files(uploaded_files: List, file_settings: Dict):
                     
                     if result:
                         statement_id = f"stmt_{file.name}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
-                        rows = normalizer.to_rows(result, statement_id)
+                        
+                        # Extract rows based on model type
+                        if result.get('model_used') == 'prebuilt-layout':
+                            # For layout model, we need to extract rows from the layout
+                            filtered_pages = doc_intel.page_filter(result)
+                            rows = doc_intel.extract_rows_from_layout(result, filtered_pages)
+                        else:
+                            # For bank statement model, use normalizer's converter
+                            rows = normalizer.to_rows(result, statement_id)
                         
                         if rows:
                             # Ensure ChatGPT is configured
@@ -180,9 +188,17 @@ def process_files(uploaded_files: List, file_settings: Dict):
                     logger.error(f"Azure DI error for {file.name}: {e}", exc_info=True)
                     transactions = []
             
-            # Convert transactions to dict and add to list
+            # Convert transactions to dict and add to list (sanitize dates/Decimals)
             if transactions:
-                trans_dicts = [t.dict() if hasattr(t, 'dict') else t for t in transactions]
+                from normalizer import sanitize_txn
+                trans_dicts = []
+                for t in transactions:
+                    if hasattr(t, 'model_dump'):
+                        trans_dicts.append(sanitize_txn(t))
+                    elif hasattr(t, 'dict'):
+                        trans_dicts.append(sanitize_txn(t))
+                    else:
+                        trans_dicts.append(sanitize_txn(t))
                 all_transactions.extend(trans_dicts)
                 logger.info(f"Extracted {len(trans_dicts)} transactions from {file.name}")
             else:

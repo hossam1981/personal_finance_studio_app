@@ -5,11 +5,20 @@ SQLite database operations for Personal Finance Studio.
 import sqlite3
 import pandas as pd
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, date
+from decimal import Decimal
 import logging
 import os
 
 logger = logging.getLogger(__name__)
+
+def to_primitive(x):
+    """Convert date, datetime, Decimal to SQLite-compatible types."""
+    if isinstance(x, (date, datetime)):
+        return x.isoformat()  # Convert to ISO string
+    if isinstance(x, Decimal):
+        return float(x)  # Convert Decimal to float
+    return x
 
 class FinanceDB:
     """Database manager for financial data."""
@@ -128,6 +137,7 @@ class FinanceDB:
             for _, row in df.iterrows():
                 try:
                     cursor = conn.cursor()
+                    # Sanitize all values to primitives (convert dates/Decimals)
                     cursor.execute("""
                         INSERT OR REPLACE INTO transactions 
                         (date, description, amount, currency, sign, category, 
@@ -135,20 +145,20 @@ class FinanceDB:
                          account_name, statement_type, confidence, updated_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
-                        row.get('date'),
-                        row.get('description'),
-                        row.get('amount'),
-                        row.get('currency', 'USD'),
-                        row.get('sign'),
-                        row.get('category', 'Uncategorized'),
-                        row.get('is_transfer', False),
-                        row.get('is_refund', False),
-                        row.get('statement_id'),
-                        row.get('source_file'),
-                        row.get('account_name'),
-                        row.get('statement_type'),
-                        row.get('confidence', 1.0),
-                        row.get('updated_at')
+                        to_primitive(row.get('date')),
+                        to_primitive(row.get('description')),
+                        to_primitive(row.get('amount')),
+                        to_primitive(row.get('currency', 'USD')),
+                        to_primitive(row.get('sign')),
+                        to_primitive(row.get('category', 'Uncategorized')),
+                        to_primitive(row.get('is_transfer', False)),
+                        to_primitive(row.get('is_refund', False)),
+                        to_primitive(row.get('statement_id')),
+                        to_primitive(row.get('source_file')),
+                        to_primitive(row.get('account_name')),
+                        to_primitive(row.get('statement_type')),
+                        to_primitive(row.get('confidence', 1.0)),
+                        to_primitive(row.get('updated_at'))
                     ))
                     
                     if cursor.rowcount > 0:

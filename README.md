@@ -7,6 +7,20 @@ A comprehensive Streamlit-based personal finance management application that hel
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
 
+
+PDF Upload
+    ↓
+Azure DI (Layout Model)
+    ↓
+Extract tables & text
+    ↓
+Filter transaction pages
+    ↓
+Extract rows from tables
+    ↓
+ChatGPT normalizes
+    ↓
+Save to Database
 ## 📋 Table of Contents
 
 - [Features](#-features)
