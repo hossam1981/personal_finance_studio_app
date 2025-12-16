@@ -415,3 +415,64 @@ For issues, questions, or suggestions:
 
 **Made with ❤️ for better personal finance management**
 
+ Completed Modules
+1-azure_doc_intel.py - Azure Document Intelligence integration
+- Prebuilt bank statement model (primary)
+- Layout model (fallback)
+- Page filtering and row extraction
+- splitter.py - Multi-statement document detection
+- Boundary detection for grouped statements
+- Statement ID generation
+- Metadata extraction
+- normalizer.py - Intelligent transaction normalization
+- Azure OpenAI structured output (optional)
+Rule-based fallback
+Pydantic schema enforcement
+rules.py - Portable categorization rules
+Category mapping
+Transfer/refund detection
+Income/expense classification
+forecast.py - Financial forecasting
+Holt-Winters exponential smoothing
+Moving average fallback
+Budget variance analysis
+db.py - SQLite database operations
+Transaction storage with statement_id
+Budget management
+Edit logging for learning
+app.py - Streamlit application
+Phase 1: Ingestion and validation
+Phase 2: Calculations after confirmation
+Multi-tab interface
+Cost preview panel
+requirements.txt - All dependencies
+env.template - Environment variable template
+🚀 To Run the Application
+Install dependencies:
+   pip install -r requirements.txt
+Set up Azure credentials:
+Copy env.template to .env
+Add your Azure Document Intelligence credentials
+(Optional) Add Azure OpenAI credentials for AI normalization
+Run the app:
+   streamlit run app.py
+
+
+📋 Key Features
+Bank-agnostic: Works with ANY bank statement format
+Multi-format support: CSV, XLSX, PDF, Images
+Azure AI integration: Intelligent document extraction
+Phased approach: Validate data before calculations
+Smart detection: Transfers, refunds, categories
+Financial analytics: Dashboard, budgets, forecasts
+Local storage: SQLite database
+Cost control: Page filtering, caching, free tier support
+
+🔧 Configuration
+The app works with or without Azure services:
+
+With Azure DI: Full PDF/image extraction
+Without Azure DI: CSV/Excel only
+With Azure OpenAI: AI-powered normalization
+Without Azure OpenAI: Rule-based normalization
+The application is fully modular and ready to use. It provides a comprehensive solution for personal finance management that works with any bank's statement format.
