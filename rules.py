@@ -83,7 +83,9 @@ CATEGORY_RULES: Dict[str, List[str]] = {
     ],
     "Income": [
         "payroll", "salary", "wage", "paycheck", "direct deposit",
-        "employer", "bonus", "commission", "overtime", "reimbursement"
+        "employer", "bonus", "commission", "overtime", "reimbursement",
+        "ach deposit", "deposit", "dir dep", "dirdep", "payroll deposit",
+        "public partnersh", "cvs payroll"
     ],
     "Investment": [
         "investment", "stock", "bond", "mutual fund", "etf", "dividend",
@@ -104,7 +106,8 @@ TRANSFER_KEYWORDS: Set[str] = {
     "online transfer", "mobile transfer",
     "zelle", "venmo", "paypal", "cash app",
     "wire transfer", "ach transfer",
-    "move money", "send money"
+    "move money", "send money",
+    "zelle sent", "zelle received", "venmo cashout"
 }
 
 # Refund detection keywords

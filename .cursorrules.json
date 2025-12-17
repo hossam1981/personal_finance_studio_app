@@ -1,0 +1,37 @@
+
+{
+    "meta": {
+      "adhd_summary": {
+        "rules": [
+          "Don’t delete stuff unless I say so.",
+          "Keep edits tiny (no big rewrites).",
+          "No guessing—use clear, predictable logic.",
+          "No new packages unless absolutely needed.",
+          "New features OFF by default (use flags)."
+        ],
+        "change_note_template_inline": "Change | Why | Risk | Tests | Diff",
+        "protected_paths_short": "tests/, config/, .env.example, .github/, docs/"
+      }
+    },
+    "constraints": {
+      "no_deletions_without_reason": true,
+      "prefer_atomic_edits": true,
+      "deterministic_logic_over_ai": true,
+      "avoid_new_dependencies": true,
+      "feature_flags_default_off": true
+    },
+    "mandatory_change_template": [
+      "Change",
+      "Why",
+      "Risk",
+      "Tests/Checks",
+      "Diff"
+    ],
+    "protected_paths": [
+      "tests/",
+      "config/",
+      ".env.example",
+      ".github/",
+      "docs/"
+    ]
+}

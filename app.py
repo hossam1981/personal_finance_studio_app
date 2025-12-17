@@ -21,7 +21,9 @@ from splitter import StatementSplitter
 from normalizer import TransactionNormalizer, Transaction
 from db import FinanceDB
 import rules
+from rules import CATEGORY_RULES
 import forecast
+from categorizer import SmartCategorizer, categorize_transactions_df
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -76,9 +78,14 @@ def init_services():
     db = FinanceDB()
     splitter = StatementSplitter()
     
-    return doc_intel, normalizer, db, splitter
+    # Initialize categorizer with AI support
+    openai_key = os.getenv("OPENAI_API_KEY")
+    use_azure = bool(os.getenv("AZURE_OPENAI_ENDPOINT"))
+    categorizer = SmartCategorizer(openai_key=openai_key, use_azure=use_azure, db=db)
+    
+    return doc_intel, normalizer, db, splitter, categorizer
 
-doc_intel, normalizer, db, splitter = init_services()
+doc_intel, normalizer, db, splitter, categorizer = init_services()
 
 # Helper function to process uploaded files
 def process_files(uploaded_files: List, file_settings: Dict):
@@ -210,7 +217,7 @@ def process_files(uploaded_files: List, file_settings: Dict):
             # Continue processing other files
             continue
     
-    progress.progress(1.0, text="Finalizing...")
+    progress.progress(0.9, text="Categorizing transactions...")
     
     # Save to database
     if all_transactions:
@@ -219,6 +226,22 @@ def process_files(uploaded_files: List, file_settings: Dict):
         # Ensure required columns exist
         if 'statement_id' not in df.columns:
             df['statement_id'] = f"stmt_{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        
+        # Apply smart categorization
+        if not df.empty:
+            # Load historical transactions for pattern matching
+            historical_df = db.read_transactions()
+            historical_list = historical_df.to_dict('records') if not historical_df.empty else []
+            
+            # Categorize transactions
+            df = categorize_transactions_df(df, categorizer=categorizer, use_historical=True)
+            
+            # Ensure category column exists with default
+            if 'category' not in df.columns:
+                df['category'] = 'Uncategorized'
+            df['category'] = df['category'].fillna('Uncategorized')
+        
+        progress.progress(1.0, text="Saving to database...")
         
         # Save to database
         inserted = db.upsert_transactions(df, source_file=",".join([f.name for f in uploaded_files]))
@@ -393,13 +416,83 @@ with tabs[0]:
         if not show_refunds:
             filtered_df = filtered_df[~filtered_df['is_refund']]
         
-        # Display table
-        st.dataframe(
-            filtered_df[['date', 'description', 'amount', 'category', 'sign', 
-                        'is_transfer', 'is_refund', 'statement_id']],
+        # Category management section
+        col1, col2 = st.columns([3, 1])
+        with col1:
+            st.subheader("Transactions")
+        with col2:
+            if st.button("🔄 Recategorize All", use_container_width=True):
+                with st.spinner("Recategorizing transactions..."):
+                    # Reload all transactions
+                    all_df = db.read_transactions()
+                    if not all_df.empty:
+                        # Recategorize
+                        recategorized = categorize_transactions_df(
+                            all_df, categorizer=categorizer, use_historical=True
+                        )
+                        # Update database
+                        db.upsert_transactions(recategorized)
+                        st.session_state.transactions = db.read_transactions()
+                        st.success("Transactions recategorized!")
+                        st.rerun()
+        
+        # Display table with editable categories
+        # Ensure we have id column for updates
+        display_cols = ['date', 'description', 'amount', 'category', 'sign', 
+                        'is_transfer', 'is_refund', 'statement_id']
+        if 'id' in filtered_df.columns:
+            display_cols.insert(0, 'id')
+        
+        display_df = filtered_df[display_cols].copy()
+        
+        # Editable category column
+        edited_df = st.data_editor(
+            display_df,
             use_container_width=True,
-            height=600
+            height=600,
+            column_config={
+                "date": st.column_config.DateColumn("Date", disabled=True),
+                "description": st.column_config.TextColumn("Description", disabled=True),
+                "amount": st.column_config.NumberColumn("Amount", format="$%.2f", disabled=True),
+                "category": st.column_config.SelectboxColumn(
+                    "Category",
+                    options=sorted(list(CATEGORY_RULES.keys()) + ['Income', 'Uncategorized']),
+                    required=True
+                ),
+                "sign": st.column_config.NumberColumn("Sign", disabled=True),
+                "is_transfer": st.column_config.CheckboxColumn("Transfer", disabled=True),
+                "is_refund": st.column_config.CheckboxColumn("Refund", disabled=True),
+                "statement_id": st.column_config.TextColumn("Statement ID", disabled=True)
+            },
+            key="transaction_editor",
+            hide_index=True
         )
+        
+        # Save category changes
+        if 'id' in display_df.columns and not edited_df.equals(display_df):
+            # Find changed categories
+            merged = display_df[['id', 'category']].merge(
+                edited_df[['id', 'category']], on='id', suffixes=('_old', '_new')
+            )
+            changes = merged[merged['category_old'] != merged['category_new']]
+            
+            if not changes.empty and st.button("💾 Save Category Changes"):
+                for _, row in changes.iterrows():
+                    trans_id = int(row['id'])
+                    new_category = row['category_new']
+                    # Get original transaction
+                    original = filtered_df[filtered_df['id'] == trans_id].iloc[0]
+                    # Update in database
+                    db.update_transaction(trans_id, {'category': new_category})
+                    # Learn from correction
+                    categorizer.learn_from_correction(
+                        original['description'],
+                        original['amount'],
+                        new_category
+                    )
+                st.success(f"Updated {len(changes)} categories!")
+                st.session_state.transactions = db.read_transactions()
+                st.rerun()
         
         # Summary stats
         col1, col2, col3 = st.columns(3)
