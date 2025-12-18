@@ -43,6 +43,9 @@ finance_studio.db
 .env
 .env.local
 
+# Setup scripts that may contain secrets
+setup_openai.py
+
 # OS
 .DS_Store
 Thumbs.db
